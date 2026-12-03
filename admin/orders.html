@@ -145,6 +145,21 @@
   .mbtn.on.lala{background:#f26b1d;border-color:#f26b1d;color:#fff}
   .mbtn small{font-weight:500;opacity:.85}
   .mbtn:disabled{opacity:.5;cursor:default}
+  .mbtn.edit.on{background:var(--ink);border-color:var(--ink);color:#fff}
+  /* 編輯：狀態／備註 */
+  .editbox{border:1.5px solid var(--ink);border-radius:12px;padding:14px;margin-bottom:14px;display:grid;gap:12px;background:#fff}
+  .editbox h4{font-size:12px;color:var(--muted);font-weight:700;letter-spacing:.04em;margin-bottom:6px}
+  .eb-row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+  .editbox select,.editbox input[type=text],.editbox textarea{padding:9px 11px;border:1.5px solid var(--line);border-radius:10px;background:#fff;outline:none;min-width:0}
+  .editbox select:focus,.editbox input:focus,.editbox textarea:focus{border-color:var(--ink)}
+  .editbox select{min-width:130px}
+  .editbox input[type=text]{flex:1 1 220px}
+  .editbox textarea{width:100%;resize:vertical;min-height:64px;line-height:1.6}
+  .editbox .chk{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:var(--text);white-space:nowrap}
+  .editbox .hint{font-size:12px;color:var(--muted)}
+  .ebtn{padding:9px 16px;border-radius:10px;border:0;background:var(--ink);color:#fff;font-weight:700;font-size:13px;white-space:nowrap}
+  .ebtn:disabled{opacity:.45;cursor:default}
+  .eb-sep{border-top:1px dashed var(--line)}
 
   /* ---------- 備料統計 ---------- */
   .prep{padding:6px 18px 14px}
@@ -233,7 +248,7 @@
     .kpis .kpi{display:block!important;border:1px solid #ddd;border-radius:8px}
     .order .detail{display:block!important;padding-left:94px}
     .order{break-inside:avoid}
-    .markbar{display:none}
+    .markbar,.editbox{display:none!important}
     .orow:hover{background:none}
   }
 </style>
@@ -433,7 +448,7 @@ function login(saved) {
 function logout() {
   try { sessionStorage.removeItem('atoastViewKey'); } catch (e) {}
   clearInterval(TIMER);
-  KEY = ''; DATA = []; OPEN = {};
+  KEY = ''; DATA = []; OPEN = {}; EDIT = {}; DRAFT = {};
   $('keyInput').value = '';
   $('app').classList.add('hidden');
   $('login').classList.remove('hidden');
@@ -476,9 +491,9 @@ function apply(res) {
 }
 function startTimer() {
   clearInterval(TIMER);
-  TIMER = setInterval(function () { if (!document.hidden && !LOADING) load(true); }, 60000);
+  TIMER = setInterval(function () { if (!document.hidden && !LOADING && !editing()) load(true); }, 60000);
 }
-document.addEventListener('visibilitychange', function () { if (!document.hidden && KEY && !LOADING) load(true); });
+document.addEventListener('visibilitychange', function () { if (!document.hidden && KEY && !LOADING && !editing()) load(true); });
 
 /* ---------- 篩選 ---------- */
 function kind(o) { return o.source !== 'reserve' ? 'order' : o.pickup ? 'pickup' : 'delivery'; }
@@ -519,6 +534,7 @@ function dkey(o) { return String($('basis').value === 'created' ? o.createdAt : 
 
 /* ---------- 畫面 ---------- */
 function render() {
+  captureDrafts();
   var list = filtered();
   renderKpis(list);
   $('nList').textContent = list.length;
@@ -602,8 +618,19 @@ function marksHtml(o, k) {
   return '<div class="marks">' + h + '</div>';
 }
 var MARK_BUSY = {};
+var EDIT = {};          // 開著編輯區的訂單 { 'reserve:R001': true }
+var DRAFT = {};         // 編輯中尚未儲存的內容（重新整理畫面時保留）
+var EDIT_BUSY = {};
+var RSV_ST = [['pending', '待處理'], ['approved', '已確認'], ['completed', '已完成'], ['rejected', '已婉拒'], ['cancelled', '已取消']];
+var ORD_ST = [['new', '新訂單'], ['preparing', '準備中'], ['done', '已完成'], ['cancelled', '已取消']];
+function okey(o) { return o.source + ':' + o.id; }
+function editable(o) { return o.source === 'order' || canMark(o); }
+function findByKey(key) { return DATA.filter(function (x) { return okey(x) === key; })[0]; }
+
 function markBar(o, k) {
-  if (!canMark(o)) return '';
+  var key = okey(o);
+  var edit = editable(o) ? '<button class="mbtn edit' + (EDIT[key] ? ' on' : '') + '" data-edit-toggle="' + esc(key) + '">✏️ ' + (EDIT[key] ? '關閉編輯' : '編輯狀態／備註') + '</button>' : '';
+  if (!canMark(o)) return edit ? '<div class="markbar">' + edit + '</div>' + editBox(o, k) : '';
   var busy = !!MARK_BUSY[o.ref];
   var paid = '<button class="mbtn paid' + (o.paidMark ? ' on' : '') + '" data-mark="paid" data-ref="' + esc(o.ref) + '"' + (busy ? ' disabled' : '') + '>' +
     (o.paidMark ? '✓ 已匯款 <small>' + esc(o.paidMark) + '</small>' : '💰 標記已匯款') + '</button>';
@@ -611,7 +638,122 @@ function markBar(o, k) {
     '<button class="mbtn lala' + (o.lalaMark ? ' on' : '') + '" data-mark="lala" data-ref="' + esc(o.ref) + '"' + (busy ? ' disabled' : '') + '>' +
     (o.lalaMark ? '✓ 已叫 Lalamove <small>' + esc(o.lalaMark) + '</small>' : '🛵 標記已叫 Lalamove') + '</button>';
   var hint = !o.paidMark && o.paidNote ? '<span style="align-self:center;font-size:12px;color:var(--muted)">已用 LINE 通知收款</span>' : '';
-  return '<div class="markbar">' + paid + lala + hint + '</div>';
+  return '<div class="markbar">' + paid + lala + edit + hint + '</div>' + editBox(o, k);
+}
+
+function editBox(o, k) {
+  var key = okey(o);
+  if (!EDIT[key]) return '';
+  var d = DRAFT[key] || {};
+  var busy = !!EDIT_BUSY[key];
+  var isRsv = o.source === 'reserve';
+  var list = isRsv ? RSV_ST : ORD_ST;
+  var cur = d.status != null ? d.status : o.status;
+  var opts = list.map(function (x) {
+    return '<option value="' + x[0] + '"' + (x[0] === cur ? ' selected' : '') + '>' + x[1] + (x[0] === o.status ? '（目前）' : '') + '</option>';
+  }).join('');
+  if (!list.some(function (x) { return x[0] === o.status; })) opts = '<option value="' + esc(o.status) + '" selected>' + esc(o.statusLabel || o.status) + '（目前）</option>' + opts;
+
+  var h = '<div class="editbox" data-edit-key="' + esc(key) + '">';
+  h += '<div><h4>狀態</h4><div class="eb-row"><select data-e="status">' + opts + '</select>';
+  if (isRsv) {
+    if (o.linked) {
+      var notify = d.notify != null ? d.notify : true;
+      h += '<label class="chk"><input type="checkbox" data-e="notify"' + (notify ? ' checked' : '') + '> 用 LINE 通知顧客</label>';
+    } else {
+      h += '<span class="hint">顧客未綁 LINE，請電話通知</span>';
+    }
+  }
+  h += '</div>';
+  if (isRsv) {
+    h += '<div class="eb-row" style="margin-top:8px"><input type="text" data-e="reason" maxlength="200" placeholder="店家說明（選填，會寫入「店家說明」並附在通知裡）" value="' + esc(d.reason || '') + '">' +
+      '<button class="ebtn" data-e-act="status" data-key="' + esc(key) + '"' + (busy ? ' disabled' : '') + '>' + (busy ? '處理中…' : '更新狀態') + '</button></div>';
+    h += '<div class="hint" style="margin-top:6px">「待處理」不會通知；通知文字可在管理後台「設定 → 回覆訊息」修改。</div>';
+  } else {
+    h += '<div class="eb-row" style="margin-top:8px"><button class="ebtn" data-e-act="status" data-key="' + esc(key) + '"' + (busy ? ' disabled' : '') + '>' + (busy ? '處理中…' : '更新狀態') + '</button>' +
+      '<span class="hint">LINE 點餐訂單會依原本的規則通知顧客</span></div>';
+  }
+  h += '</div>';
+  if (isRsv) {
+    var note = d.note != null ? d.note : (o.note || '');
+    h += '<div class="eb-sep"></div><div><h4>備註</h4><textarea data-e="note" maxlength="500" placeholder="顧客備註（已匯款／已叫lala 標記會自動保留）">' + esc(note) + '</textarea>' +
+      '<div class="eb-row" style="margin-top:8px;justify-content:flex-end"><button class="ebtn" data-e-act="note" data-key="' + esc(key) + '"' + (busy ? ' disabled' : '') + '>' + (busy ? '處理中…' : '儲存備註') + '</button></div></div>';
+  }
+  return h + '</div>';
+}
+
+/* 重畫前把編輯中的內容記下來，避免自動更新或其他操作把正在打的字清掉 */
+function captureDrafts() {
+  Array.prototype.forEach.call(document.querySelectorAll('.editbox[data-edit-key]'), function (box) {
+    var key = box.getAttribute('data-edit-key'), d = DRAFT[key] || (DRAFT[key] = {});
+    var st = box.querySelector('[data-e="status"]'), nt = box.querySelector('[data-e="notify"]'),
+        rs = box.querySelector('[data-e="reason"]'), no = box.querySelector('[data-e="note"]');
+    if (st) d.status = st.value;
+    if (nt) d.notify = nt.checked;
+    if (rs) d.reason = rs.value;
+    if (no) d.note = no.value;
+  });
+}
+function editing() { return Object.keys(EDIT).some(function (k) { return EDIT[k]; }); }
+
+function saveStatus(key) {
+  captureDrafts();
+  var o = findByKey(key), d = DRAFT[key] || {};
+  if (!o) return;
+  var status = d.status || o.status, reason = String(d.reason || '').trim();
+  var isRsv = o.source === 'reserve';
+  var list = isRsv ? RSV_ST : ORD_ST;
+  var label = (list.filter(function (x) { return x[0] === status; })[0] || [0, status])[1];
+  if (status === o.status && !reason) return toast('狀態沒有變更');
+  var notify = isRsv && o.linked && d.notify !== false && status !== 'pending';
+  var msg = '把 ' + o.id + ' 改成「' + label + '」？' +
+    (notify ? '\n會用 LINE 通知顧客。' : isRsv && o.linked && status !== 'pending' ? '\n不會通知顧客。' : '') +
+    (!isRsv ? '\nLINE 點餐訂單會依原本規則通知顧客。' : '');
+  if (!confirm(msg)) return;
+
+  EDIT_BUSY[key] = true; render();
+  api({ api: 'setStatus', key: KEY, source: o.source, ref: o.ref, id: o.id, status: status, notify: notify, reason: reason })
+    .then(function (res) {
+      delete EDIT_BUSY[key];
+      if (!res || !res.ok) {
+        toast((res && res.error) || '更新失敗');
+        if (res && /密碼/.test(res.error || '')) return logout();
+        if (res && res.stale) { EDIT = {}; DRAFT = {}; return load(); }
+        return render();
+      }
+      o.status = res.status || status;
+      o.statusLabel = res.statusLabel || label;
+      o.active = typeof res.active === 'boolean' ? res.active : (status !== 'cancelled' && status !== 'rejected');
+      if (res.adminNote != null) o.adminNote = res.adminNote;
+      if (DRAFT[key]) { delete DRAFT[key].status; delete DRAFT[key].reason; }
+      if (res.unchanged) toast(o.id + ' 狀態沒有變更');
+      else if (res.notified) toast(o.id + ' 已改成「' + o.statusLabel + '」，已用 LINE 通知顧客');
+      else if (res.notifyAttempted) toast(o.id + ' 已改成「' + o.statusLabel + '」，⚠️ LINE 通知失敗（可能訊息額度已用完）');
+      else toast(o.id + ' 已改成「' + o.statusLabel + '」');
+      render();
+    }).catch(function (err) { delete EDIT_BUSY[key]; render(); toast('更新失敗：' + err.message); });
+}
+
+function saveNote(key) {
+  captureDrafts();
+  var o = findByKey(key), d = DRAFT[key] || {};
+  if (!o) return;
+  var note = String(d.note != null ? d.note : o.note || '').trim();
+  if (note === (o.note || '')) return toast('備註沒有變更');
+  EDIT_BUSY[key] = true; render();
+  api({ api: 'updateNote', key: KEY, ref: o.ref, note: note }).then(function (res) {
+    delete EDIT_BUSY[key];
+    if (!res || !res.ok) {
+      toast((res && res.error) || '儲存失敗');
+      if (res && /密碼/.test(res.error || '')) return logout();
+      if (res && res.stale) { EDIT = {}; DRAFT = {}; return load(); }
+      return render();
+    }
+    o.note = res.note; o.paidMark = res.paidMark; o.lalaMark = res.lalaMark;
+    if (DRAFT[key]) delete DRAFT[key].note;
+    toast(o.id + ' 備註已儲存');
+    render();
+  }).catch(function (err) { delete EDIT_BUSY[key]; render(); toast('儲存失敗：' + err.message); });
 }
 function drow(l, v) { return v ? '<div class="drow"><span class="l">' + l + '</span><span>' + v + '</span></div>' : ''; }
 function detailHtml(o, k) {
@@ -755,6 +897,17 @@ function renderStats(list) {
 $('panel').addEventListener('click', function (e) {
   var mb = e.target.closest('[data-mark]');
   if (mb) { if (!mb.disabled) toggleMark(mb.getAttribute('data-ref'), mb.getAttribute('data-mark')); return; }
+  var et = e.target.closest('[data-edit-toggle]');
+  if (et) {
+    var k = et.getAttribute('data-edit-toggle');
+    captureDrafts();
+    if (EDIT[k]) { delete EDIT[k]; delete DRAFT[k]; } else EDIT[k] = true;
+    render();
+    return;
+  }
+  var ea = e.target.closest('[data-e-act]');
+  if (ea) { if (!ea.disabled) (ea.getAttribute('data-e-act') === 'note' ? saveNote : saveStatus)(ea.getAttribute('data-key')); return; }
+  if (e.target.closest('.editbox')) return;
   if (e.target.closest('a')) return;
   var row = e.target.closest('.orow'); if (!row) return;
   var card = row.closest('.order'), key = card.getAttribute('data-key');
