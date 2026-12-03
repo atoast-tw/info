@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>店家資訊</title>
+  <style>
+    :root {
+      --ink: #111111;
+      --text: #222222;
+      --muted: #888888;
+      --soft: #666666;
+      --line: #e8e8e8;
+      --bg: #f5f5f3;
+      --card: #ffffff;
+      --accent: #06c755;
+      --shadow: 0 1px 3px rgba(0,0,0,.06), 0 8px 24px rgba(0,0,0,.05);
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif;
+      background: var(--bg); color: var(--text);
+      -webkit-font-smoothing: antialiased;
+      padding-bottom: calc(32px + env(safe-area-inset-bottom));
+    }
+    a { color: inherit; }
+
+    header {
+      background: var(--ink); color: #fff;
+      padding: calc(28px + env(safe-area-inset-top)) 20px 24px;
+    }
+    header .wrap { max-width: 640px; margin: 0 auto; }
+    header .eyebrow { font-size: 12px; letter-spacing: 3px; color: #bbbbbb; font-weight: 700; }
+    header h1 { font-size: 26px; font-weight: 800; margin-top: 6px; }
+    header p { font-size: 14px; color: #bbbbbb; margin-top: 6px; }
+
+    main { max-width: 640px; margin: 0 auto; padding: 16px; display: grid; gap: 14px; }
+
+    .notice {
+      font-size: 13px; color: #8a5a00; background: #fff6e0; border: 1px solid #f3dfae;
+      border-radius: 10px; padding: 10px 12px; line-height: 1.6;
+    }
+
+    /* 分店卡片 */
+    .branch { background: var(--card); border-radius: 16px; box-shadow: var(--shadow); overflow: hidden; }
+    .hero { width: 100%; aspect-ratio: 20 / 13; object-fit: cover; display: block; background: #e9e9e6; }
+    .summary { padding: 16px 16px 4px; cursor: pointer; }
+    .summary h2 { font-size: 19px; font-weight: 800; color: var(--ink); }
+    .summary .line { font-size: 14px; color: var(--soft); margin-top: 6px; line-height: 1.5; }
+
+    .toggle {
+      display: flex; align-items: center; justify-content: center; gap: 6px;
+      width: calc(100% - 32px); margin: 12px 16px 16px; padding: 11px;
+      border-radius: 10px; border: 0; background: var(--ink); color: #fff;
+      font-size: 15px; font-weight: 700; cursor: pointer; font-family: inherit;
+    }
+    .toggle .chev { transition: transform .2s; display: inline-block; }
+    .branch.open .toggle { background: #fff; color: var(--ink); box-shadow: inset 0 0 0 1.5px var(--line); }
+    .branch.open .toggle .chev { transform: rotate(180deg); }
+
+    .detail { display: none; border-top: 1px solid var(--line); padding: 6px 16px 16px; }
+    .branch.open .detail { display: block; }
+    .row { display: grid; grid-template-columns: 72px 1fr; gap: 10px; padding: 11px 0; border-bottom: 1px dashed var(--line); font-size: 15px; }
+    .row:last-of-type { border-bottom: 0; }
+    .row dt { color: var(--muted); font-size: 14px; }
+    .row dd { white-space: pre-wrap; line-height: 1.6; word-break: break-word; }
+    .row dd a { color: var(--ink); font-weight: 700; text-decoration: none; }
+
+    .map { margin-top: 12px; border-radius: 12px; overflow: hidden; background: #e9e9e6; aspect-ratio: 16 / 10; }
+    .map iframe { width: 100%; height: 100%; border: 0; display: block; }
+
+    .actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 12px; }
+    .actions a {
+      display: flex; align-items: center; justify-content: center; gap: 6px;
+      padding: 12px; border-radius: 10px; text-decoration: none;
+      font-size: 15px; font-weight: 700;
+    }
+    .actions .call { background: var(--ink); color: #fff; }
+    .actions .nav { background: #fff; color: var(--ink); box-shadow: inset 0 0 0 1.5px var(--line); }
+    .actions a:only-child { grid-column: 1 / -1; }
+
+    .state { text-align: center; color: var(--muted); padding: 60px 20px; font-size: 15px; line-height: 1.7; }
+    .spinner {
+      width: 28px; height: 28px; margin: 0 auto 12px; border-radius: 50%;
+      border: 3px solid var(--line); border-top-color: var(--ink); animation: spin .8s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    footer { text-align: center; font-size: 12px; color: var(--muted); margin-top: 8px; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="wrap">
+      <div class="eyebrow">STORE INFO</div>
+      <h1 id="shopName">店家資訊</h1>
+      <p id="subtitle">營業時間・地址・聯絡方式</p>
+    </div>
+  </header>
+
+  <main id="app">
+    <div class="state"><div class="spinner"></div>讀取中…</div>
+  </main>
+
+  <script>
+    /*
+     * ============================================================
+     *  店家資訊網頁
+     *  資料來源：GAS 部署網址 + ?api=branches（讀試算表的 Branches 工作表）
+     *
+     *  設定方式（擇一）：
+     *    1) 把下面 API_URL 改成你的部署網址（…/exec）
+     *    2) 或在網址後面帶參數：store-info.html?api=https://script.google.com/macros/s/xxx/exec
+     *  其他參數：?b=b1  直接展開指定分店
+     *  沒設定 API_URL 時會顯示範例資料。
+     * ============================================================
+     */
+    var API_URL = 'https://script.google.com/macros/s/AKfycbzN-1_tXwdqTh_sIBmGPMijxjxUHKEjaf7nDbKLa03fHwd1P3W_I2s6Eu2Og7JlJa3t/exec';
+
+    var DEMO = {
+      ok: true,
+      shopName: 'SOL Bistro',
+      branches: [
+        { id: 'b1', name: 'SOL Bistro 總店', image: '', address: '台北市中正區範例路 1 號',
+          phone: '02-1234-5678', hours: '週一～週五 07:00–14:00\n週六、週日 07:30–14:30',
+          holiday: '每週一', note: '附近有收費停車場', mapUrl: '' },
+        { id: 'b2', name: 'SOL Bistro 分店', image: '', address: '台北市大安區範例街 2 號',
+          phone: '02-8765-4321', hours: '每日 07:00–14:00', holiday: '', note: '', mapUrl: '' }
+      ]
+    };
+
+    var params = new URLSearchParams(location.search);
+    var api = params.get('api') || API_URL;
+    var openId = params.get('b') || '';
+
+    function esc(s) {
+      return String(s == null ? '' : s).replace(/[&<>"']/g, function (m) {
+        return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m];
+      });
+    }
+    function telOf(phone) { return String(phone || '').replace(/[^0-9+#]/g, ''); }
+    function mapOf(b) {
+      if (/^https:\/\/\S+$/.test(b.mapUrl || '')) return b.mapUrl;
+      if (!b.address) return '';
+      return 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(b.address);
+    }
+    function embedOf(b) {
+      return b.address ? 'https://maps.google.com/maps?q=' + encodeURIComponent(b.address) + '&z=16&output=embed' : '';
+    }
+
+    function row(label, value, html) {
+      if (!value) return '';
+      return '<div class="row"><dt>' + label + '</dt><dd>' + (html || esc(value)) + '</dd></div>';
+    }
+
+    function branchHtml(b, open) {
+      var tel = telOf(b.phone);
+      var map = mapOf(b);
+      var firstHours = String(b.hours || '').split(/\r?\n/)[0];
+
+      var rows =
+        row('營業時間', b.hours) +
+        row('公休', b.holiday) +
+        row('地址', b.address) +
+        row('電話', b.phone, tel ? '<a href="tel:' + esc(tel) + '">' + esc(b.phone) + '</a>' : '') +
+        row('備註', b.note);
+      if (!rows) rows = '<div class="row"><dt></dt><dd style="color:var(--muted)">營運資訊準備中</dd></div>';
+
+      var btns = '';
+      if (tel) btns += '<a class="call" href="tel:' + esc(tel) + '">📞 撥打電話</a>';
+      if (map) btns += '<a class="nav" href="' + esc(map) + '" target="_blank" rel="noopener">🧭 地圖導航</a>';
+
+      return '<article class="branch' + (open ? ' open' : '') + '" data-id="' + esc(b.id) + '">' +
+        (b.image ? '<img class="hero" src="' + esc(b.image) + '" alt="' + esc(b.name) + '" loading="lazy" onerror="this.remove()">' : '') +
+        '<div class="summary" data-toggle>' +
+          '<h2>' + esc(b.name) + '</h2>' +
+          (b.address ? '<div class="line">📍 ' + esc(b.address) + '</div>' : '') +
+          (firstHours ? '<div class="line">🕘 ' + esc(firstHours) + '</div>' : '') +
+        '</div>' +
+        '<div class="detail"><dl>' + rows + '</dl>' +
+          (embedOf(b) ? '<div class="map" data-embed="' + esc(embedOf(b)) + '"></div>' : '') +
+          (btns ? '<div class="actions">' + btns + '</div>' : '') +
+        '</div>' +
+        '<button class="toggle" data-toggle><span class="label">' + (open ? '收合' : '營業資訊') + '</span> <span class="chev">⌄</span></button>' +
+      '</article>';
+    }
+
+    // 地圖等展開時才載入，避免一次載很多 iframe
+    function loadMap(card) {
+      var m = card.querySelector('.map[data-embed]');
+      if (m && !m.firstChild) {
+        m.innerHTML = '<iframe loading="lazy" referrerpolicy="no-referrer-when-downgrade" src="' + esc(m.getAttribute('data-embed')) + '"></iframe>';
+      }
+    }
+
+    function render(data, isDemo) {
+      var list = (data && data.branches) || [];
+      var shop = (data && data.shopName) || '';
+      if (shop) {
+        document.getElementById('shopName').textContent = shop;
+        document.title = shop + '｜店家資訊';
+      }
+      document.getElementById('subtitle').textContent =
+        list.length > 1 ? '共 ' + list.length + ' 間分店・點選查看營業資訊' : '營業時間・地址・聯絡方式';
+
+      var app = document.getElementById('app');
+      if (!list.length) {
+        app.innerHTML = '<div class="state">分店資訊準備中<br>歡迎直接在 LINE 留言詢問 🙏</div>';
+        return;
+      }
+      var single = list.length === 1;   // 只有一間：直接展開（與 LINE 行為一致）
+      app.innerHTML =
+        (isDemo ? '<div class="notice">⚠️ 目前顯示的是<b>範例資料</b>。請在網頁程式碼設定 API_URL，或在網址加上 ?api=你的部署網址。</div>' : '') +
+        list.map(function (b) { return branchHtml(b, single || b.id === openId); }).join('') +
+        '<footer>資料最後讀取：' + new Date().toLocaleString('zh-TW', { hour12: false }) + '</footer>';
+
+      Array.prototype.forEach.call(document.querySelectorAll('.branch.open'), loadMap);
+      if (openId) {
+        var target = document.querySelector('.branch[data-id="' + CSS.escape(openId) + '"]');
+        if (target) setTimeout(function () { target.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 100);
+      }
+    }
+
+    document.getElementById('app').addEventListener('click', function (e) {
+      if (!e.target.closest('[data-toggle]') || e.target.closest('a')) return;
+      var card = e.target.closest('.branch');
+      var open = card.classList.toggle('open');
+      card.querySelector('.toggle .label').textContent = open ? '收合' : '營業資訊';
+      if (open) loadMap(card);
+    });
+
+    if (!api) {
+      render(DEMO, true);
+    } else {
+      fetch(api + (api.indexOf('?') === -1 ? '?' : '&') + 'api=branches', { cache: 'no-store' })
+        .then(function (r) { return r.json(); })
+        .then(function (data) {
+          if (!data || !data.ok) throw new Error((data && data.error) || '讀取失敗');
+          render(data, false);
+        })
+        .catch(function (err) {
+          document.getElementById('app').innerHTML =
+            '<div class="state">讀取店家資訊失敗<br><small>' + esc(err.message) + '</small><br><br>' +
+            '<a href="" style="font-weight:700">重新整理</a></div>';
+        });
+    }
+  </script>
+</body>
+</html>
